@@ -1,0 +1,50 @@
+{
+  "compiler": "1.0.0",
+  "credits": [
+    "Muhammad H. Ali (mali5820k)"
+  ],
+  "dependencies": [
+    "h2wire@0.1.0"
+  ],
+  "license": "MIT",
+  "name": "web",
+  "repository": "https://github.com/mali5820k/clyth-http",
+  "resources": [
+    "README.md",
+    "examples/hello.clyth",
+    "examples/service.clyth",
+    "examples/feed.clyth",
+    "build-workers.sh",
+    "build-feed.sh",
+    "linux/workers.c",
+    "tests/check.py",
+    "tests/check_http1.py",
+    "ExternalLicenses.json",
+    "ExternalLicenses.md",
+    "UPSTREAM_PROVENANCE.md",
+    "scripts/render-licenses.py",
+    "third-party-notices/h2o/1-config-NOTICE",
+    "third-party-notices/h2o/10-scheduler-NOTICE",
+    "third-party-notices/h2o/11-socket-NOTICE",
+    "third-party-notices/h2o/12-timerwheel-NOTICE",
+    "third-party-notices/h2o/13-token-NOTICE",
+    "third-party-notices/h2o/14-url-NOTICE",
+    "third-party-notices/h2o/2-h2o-LICENSE",
+    "third-party-notices/h2o/3-hpack-NOTICE",
+    "third-party-notices/h2o/4-hpack-huffman-NOTICE",
+    "third-party-notices/h2o/5-http1-NOTICE",
+    "third-party-notices/h2o/6-http2-common-NOTICE",
+    "third-party-notices/h2o/7-memory-NOTICE",
+    "third-party-notices/h2o/8-picohttpparser-LICENSE",
+    "third-party-notices/h2o/9-request-NOTICE",
+    "third-party-notices/h2o/source-header-1.txt",
+    "third-party-notices/h2o/source-header-2.txt",
+    "third-party-notices/h2o/source-header-3.txt",
+    "third-party-notices/h2o/source-header-4.txt",
+    "third-party-notices/h2o/source-header-5.txt",
+    "third-party-notices/h2o/source-header-6.txt",
+    "third-party-notices/h2o/source-header-7.txt",
+    "third-party-notices/h2o/source-header-8.txt"
+  ],
+  "version": "0.1.1"
+}

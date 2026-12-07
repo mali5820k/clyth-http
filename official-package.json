@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/mali5820k/clyth-http",
+  "repositoryName": "clyth-http",
+  "scope": "Persistent HTTP/1.1 and prior-knowledge HTTP/2 application framework for Linux.",
+  "status": "experimental"
+}

@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+import h2wire
+
+struct HttpRequest {
+    string method; string path; string query; string authority; string body;
+    Vector<string> headerNames; Vector<string> headerValues;
+    Map<string,string> parameters;
+
+    void setTarget(string target) {
+        int64 split = core_string_find_from(target, "?", 0);
+        if (split < 0) { this.path = target; this.query = ""; }
+        else {
+            this.path = target.slice(0, split);
+            this.query = target.slice(split + 1, target.length - split - 1);
+        }
+    }
+    void readFrom(view<H2InboundStream> stream) {
+        this.method = stream.request.method;
+        this.authority = stream.request.authority;
+        this.setTarget(stream.request.path);
+        this.body = string_from_bytes(stream.body);
+        int32 i = 0;
+        while (i < stream.request.count) {
+            view<H2HpackHeader> field = stream.request.headers[i];
+            this.headerNames.push(string_from_bytes(field.name));
+            this.headerValues.push(string_from_bytes(field.value));
+            i = i + 1;
+        }
+    }
+    int32 headerCount() { return this.headerNames.size(); }
+    string headerName(int32 index) { return this.headerNames[index]; }
+    string headerValue(int32 index) { return this.headerValues[index]; }
+    string header(string name) {
+        int32 i = 0;
+        while (i < this.headerNames.size()) {
+            if (this.headerNames[i] == name) { return this.headerValues[i]; }
+            i = i + 1;
+        }
+        return "";
+    }
+    string parameter(string name) { return this.parameters.get(name); }
+    JSONModel json() { return JSON.parse(this.body); }
+}
+
+struct HttpResponse {
+    private int32 status; private string contentType; private string body;
+    private H2HpackBlock fields; private int64 fieldBytes;
+    constructor() { this.status = 200; this.contentType = "text/plain"; }
+    void content(int32 status, string mediaType, string body) {
+        // The engine supplies the final length and the HEAD end-of-stream flag.
+        if (status < 200 || status > 599 || ((status == 204 || status == 205 || status == 304) && body.length != 0)) {
+            failAt(0,"unsupported final response status");
+        }
+        if (mediaType.length == 0) { failAt(0,"a response needs a media type"); }
+        int64 at = 0;
+        while (at < mediaType.length) {
+            if (mediaType[at] < 32 || mediaType[at] > 126) { failAt(0,"invalid media type"); }
+            at = at + 1;
+        }
+        this.status = status; this.contentType = mediaType; this.body = body;
+    }
+    void text(int32 status, string body) { this.content(status, "text/plain", body); }
+    void addHeader(string name,string value) {
+        if (name.length==0 || this.fields.count>=100 || name.length+value.length+this.fieldBytes>65536) {
+            failAt(0,"response header fields exceed the allowed size or count");
+        }
+        if (name=="connection" || name=="proxy-connection" || name=="keep-alive" || name=="transfer-encoding" ||
+            name=="upgrade" || name=="te" || name=="content-type" || name=="content-length" || name=="server" ||
+            name=="trailer") { failAt(0,"this response field is managed by the transport"); }
+        H2HpackHeader field=new H2HpackHeader();
+        h2StaticBytes(field.name,name);
+        H2HpackCursor cursor=new H2HpackCursor();
+        if (!h2HpackValidateName(field.name,0,field.name.size(),cursor) || cursor.softErrors!=0 || name[0]==':') {
+            failAt(0,"expected a lowercase HTTP header name");
+        }
+        int64 i=0;
+        while (i<value.length) {
+            char c=value[i];
+            if ((c<32 && c!=9) || c==127 || ((c==9 || c==32) && (i==0 || i==value.length-1))) {
+                failAt(0,"invalid HTTP response header value");
+            }
+            i=i+1;
+        }
+        field.token=h2NameToken(field.name); field.neverIndex=true;
+        h2StaticBytes(field.value,value); this.fields.append(field); this.fieldBytes=this.fieldBytes+name.length+value.length;
+    }
+    void internalError() {
+        this.fields.clear(); this.fieldBytes=0; this.text(500,"Internal Server Error");
+    }
+    void publish(view<H2Session> session, int32 slot) {
+        this.fields.status=this.status;
+        session.respondFields(slot,this.fields,this.contentType,this.body,"Clyth");
+    }
+    void publishHttp1(view<H2Buffer> output,bool head) {
+        http1AppendText(output,"HTTP/1.1 " + http1Decimal(cast<int64>(this.status)) + " " + http1Reason(this.status) + "\r\n");
+        http1AppendText(output,"Connection: close\r\nContent-Type: " + this.contentType + "\r\n");
+        if (this.status!=204 && this.status!=304) {
+            http1AppendText(output,"Content-Length: " + http1Decimal(this.body.length) + "\r\n");
+        }
+        int32 i=0;
+        while (i<this.fields.count) {
+            view<H2HpackHeader> field=this.fields.headers[i];
+            output.append(field.name,0,field.name.size()); http1AppendText(output,": ");
+            output.append(field.value,0,field.value.size()); http1AppendText(output,"\r\n"); i=i+1;
+        }
+        http1AppendText(output,"\r\n");
+        if (!head) { http1AppendText(output,this.body); }
+    }
+    void json(int32 status, view<JSONModel> model) {
+        if (!model.valid()) { failAt(0, "cannot respond with invalid JSON"); }
+        this.content(status, "application/json", model.write());
+    }
+}
+
+// Match complete, case-sensitive path segments. A named segment stays in its
+// original percent-encoded form. Only the selected route publishes captures.
+int64 httpEndOfSegment(string path, int64 from) {
+    int64 pos = from;
+    while (pos < path.length && path[pos] != '/') { pos = pos + 1; }
+    return pos;
+}
+bool httpRouteMatches(string pattern, view<HttpRequest> request, bool capture) {
+    string path = request.path;
+    if (path.length == 0 || path[0] != '/') { return false; }
+    int64 a = 1; int64 b = 1;
+    while (true) {
+        int64 endA = httpEndOfSegment(pattern, a);
+        int64 endB = httpEndOfSegment(path, b);
+        if (a < endA && pattern[a] == ':') {
+            if (b == endB) { return false; }
+            if (capture) {
+                request.parameters.put(pattern.slice(a+1,endA-a-1), path.slice(b,endB-b));
+            }
+        } else {
+            if (pattern.slice(a,endA-a) != path.slice(b,endB-b)) { return false; }
+        }
+        if (endA == pattern.length || endB == path.length) {
+            return endA == pattern.length && endB == path.length;
+        }
+        a = endA+1; b = endB+1;
+    }
+    return false;
+}
+
+struct HttpRoute {
+    string method; string pattern; int32 action;
+}
+struct HttpRouter {
+    Vector<HttpRoute> routes;
+    void add(string method, string pattern, int32 action) {
+        if (method.length == 0 || pattern.length == 0 || pattern[0] != '/' || action <= 0) {
+            failAt(0,"invalid route registration");
+        }
+        if ("?" in pattern || "#" in pattern) { failAt(0,"register only the path portion"); }
+        Set<string> names = new Set<string>();
+        int64 from = 1;
+        while (from <= pattern.length) {
+            int64 end = httpEndOfSegment(pattern, from);
+            if (end > from && pattern[from] == ':') {
+                if (end == from+1) { failAt(0,"empty route parameter name"); }
+                string name = pattern.slice(from+1,end-from-1);
+                if (!names.add(name)) { failAt(0,"duplicate route parameter name"); }
+            }
+            from = end+1;
+        }
+        int32 slot = this.routes.size();
+        this.routes.growTo(slot+1);
+        view<HttpRoute> route = this.routes[slot];
+        route.method = method; route.pattern = pattern; route.action = action;
+    }
+    int32 resolve(view<HttpRequest> request) {
+        request.parameters.clear();
+        int32 i = 0;
+        while (i < this.routes.size()) {
+            view<HttpRoute> route = this.routes[i];
+            if (route.method == request.method && httpRouteMatches(route.pattern,request,false)) {
+                httpRouteMatches(route.pattern,request,true);
+                return route.action;
+            }
+            i = i+1;
+        }
+        return 0;
+    }
+}
